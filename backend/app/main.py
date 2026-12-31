@@ -62,6 +62,13 @@ async def lifespan(app: FastAPI):
     from app.db import ensure_columns
     ensure_columns()
     logger.info("Database tables verified")
+    # Rows stored before a country name joined the table get their code now.
+    from app.etl.loader import backfill_country_codes
+    with SessionLocal() as _cs:
+        n_sites = backfill_country_codes(_cs)
+        _cs.commit()
+    if n_sites:
+        logger.info("Country codes backfilled: %s sites", n_sites)
     # Seed the "learn more" glossary so it's useful on first run (idempotent).
     from app.services.glossary import seed_glossary
     _gs = SessionLocal()

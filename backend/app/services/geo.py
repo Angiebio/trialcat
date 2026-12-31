@@ -12,7 +12,10 @@ file's implementation for `pycountry` — the public API (`to_iso2`) doesn't
 change.
 """
 
+import logging
 from typing import Optional
+
+logger = logging.getLogger(__name__)
 
 
 # Minimal name → ISO2 mapping. Covers the most common CT.gov country strings.
@@ -154,7 +157,134 @@ COUNTRY_NAME_TO_ISO2: dict[str, str] = {
     "Georgia": "GE",
     "Armenia": "AM",
     "Azerbaijan": "AZ",
+    # --- 30DEC2026: every remaining name the registry uses ---
+    # CT.gov renamed "Turkey" to "Turkey (Türkiye)" and our exact match stopped
+    # recognizing it, so 876 trials sat in the database with no country code and
+    # the map drew a blank where Turkey is. A place shouldn't vanish because it
+    # chose how to spell its own name. The names below were checked against
+    # CT.gov's live LocationCountry list, pinned in
+    # tests/fixtures/ctgov_country_names.json.
+    "Turkey (Türkiye)": "TR",
+    "Türkiye": "TR",
+    "Turkiye": "TR",
+    "Afghanistan": "AF",
+    "Aland Islands": "AX",
+    "American Samoa": "AS",
+    "Andorra": "AD",
+    "Angola": "AO",
+    "Anguilla": "AI",
+    "Antarctica": "AQ",
+    "Antigua and Barbuda": "AG",
+    "Aruba": "AW",
+    "The Bahamas": "BS",
+    "Bahamas": "BS",
+    "Barbados": "BB",
+    "Belize": "BZ",
+    "Benin": "BJ",
+    "Bermuda": "BM",
+    "Bhutan": "BT",
+    "Bonaire, Saint Eustatius and Saba": "BQ",
+    "Botswana": "BW",
+    "Brunei": "BN",
+    "Burkina Faso": "BF",
+    "Burundi": "BI",
+    "Cabo Verde": "CV",
+    "Cameroon": "CM",
+    "Cayman Islands": "KY",
+    "Central African Republic": "CF",
+    "Chad": "TD",
+    "Christmas Island": "CX",
+    "Comoros": "KM",
+    "Côte d’Ivoire": "CI",
+    "Côte d'Ivoire": "CI",
+    "Curacao": "CW",
+    "Democratic Republic of the Congo": "CD",
+    "Djibouti": "DJ",
+    "Dominica": "DM",
+    "Equatorial Guinea": "GQ",
+    "Eritrea": "ER",
+    "Eswatini": "SZ",
+    "Faroe Islands": "FO",
+    "Fiji": "FJ",
+    "French Guiana": "GF",
+    "French Polynesia": "PF",
+    "French Southern and Antarctic Lands": "TF",
+    "Gabon": "GA",
+    "The Gambia": "GM",
+    "Gambia": "GM",
+    "Gibraltar": "GI",
+    "Greenland": "GL",
+    "Grenada": "GD",
+    "Guadeloupe": "GP",
+    "Guam": "GU",
+    "Guinea": "GN",
+    "Guinea-Bissau": "GW",
+    "Guyana": "GY",
+    "Haiti": "HT",
+    "Holy See": "VA",
+    "Jersey": "JE",
+    "Kiribati": "KI",
+    "Kyrgyzstan": "KG",
+    "Lesotho": "LS",
+    "Liberia": "LR",
+    "Libya": "LY",
+    "Liechtenstein": "LI",
+    "Macau": "MO",
+    "Madagascar": "MG",
+    "Malawi": "MW",
+    "Maldives": "MV",
+    "Martinique": "MQ",
+    "Mauritania": "MR",
+    "Mauritius": "MU",
+    "Mayotte": "YT",
+    "Micronesia": "FM",
+    "Moldova": "MD",
+    "Monaco": "MC",
+    "Montserrat": "MS",
+    "Mozambique": "MZ",
+    "Namibia": "NA",
+    "New Caledonia": "NC",
+    "Niger": "NE",
+    "Niue": "NU",
+    "Northern Mariana Islands": "MP",
+    "Papua New Guinea": "PG",
+    "Republic of the Congo": "CG",
+    "Reunion": "RE",
+    "Saint Kitts and Nevis": "KN",
+    "Saint Lucia": "LC",
+    "Saint Martin": "MF",
+    "Saint Vincent and the Grenadines": "VC",
+    "Samoa": "WS",
+    "San Marino": "SM",
+    "Seychelles": "SC",
+    "Sierra Leone": "SL",
+    "Solomon Islands": "SB",
+    "Somalia": "SO",
+    "South Sudan": "SS",
+    "Sudan": "SD",
+    "Suriname": "SR",
+    "Syria": "SY",
+    "Tajikistan": "TJ",
+    "Timor-Leste": "TL",
+    "Togo": "TG",
+    "Turkmenistan": "TM",
+    "United States Minor Outlying Islands": "UM",
+    "Vanuatu": "VU",
+    "Virgin Islands": "VI",
+    "Yemen": "YE",
+    "Zambia": "ZM",
+    "Zimbabwe": "ZW",
+    # Kosovo has no official ISO code; XK is the user-assigned one in common use,
+    # and countries.geojson uses the same value.
+    "Kosovo": "XK",
+    # Left out on purpose: "Serbia and Montenegro", "Federal Republic of
+    # Yugoslavia" and "Netherlands Antilles". Those states dissolved, and picking
+    # one successor for their old trial sites would be a guess.
 }
+
+# Names we have already warned about, so a big import logs each one once
+# instead of once per site.
+_warned_names: set[str] = set()
 
 
 def to_iso2(country_name: Optional[str]) -> Optional[str]:
@@ -164,8 +294,9 @@ def to_iso2(country_name: Optional[str]) -> Optional[str]:
     values so we can add them to the map. Case-insensitive exact match
     first, then a fallback that strips common prefixes like "The".
     """
-    if not country_name:
+    if not country_name or not country_name.strip():
         return None
+    country_name = country_name.strip()
 
     # Exact match
     if country_name in COUNTRY_NAME_TO_ISO2:
@@ -181,6 +312,15 @@ def to_iso2(country_name: Optional[str]) -> Optional[str]:
         stripped = country_name[4:]
         return to_iso2(stripped)
 
+    # An unknown name still loads (the raw name is kept on the row), but it says
+    # so. This used to be silent, which is how Turkey went missing for months.
+    if country_name not in _warned_names:
+        _warned_names.add(country_name)
+        logger.warning(
+            "No ISO code for country name %r; its trials won't appear on the map. "
+            "Add it to COUNTRY_NAME_TO_ISO2.",
+            country_name,
+        )
     return None
 
 

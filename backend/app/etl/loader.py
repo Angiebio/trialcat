@@ -19,7 +19,7 @@ import logging
 import time
 from typing import Optional, TypedDict
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.models import Condition, Intervention, Location, Outcome, Trial, TrialCondition
@@ -165,6 +165,39 @@ def load_trial(session: Session, raw: dict) -> Trial:
 
     session.flush()
     return trial
+
+
+def backfill_country_codes(session: Session) -> int:
+    """Give already-stored locations the country code today's name table knows.
+
+    country_code is computed once, at import, so adding a name to the table in
+    geo.py does nothing for rows that are already in the database. This runs at
+    startup and closes that gap: a map can learn a new name without re-reading
+    the whole registry.
+
+    Only rows with a missing code are touched, so it is idempotent and never
+    overwrites an existing code. Caller commits. Returns the row count changed.
+    """
+    names = session.scalars(
+        select(Location.country)
+        .where(Location.country_code.is_(None), Location.country.is_not(None))
+        .distinct()
+    ).all()
+
+    changed = 0
+    for name in names:
+        iso = to_iso2(name)
+        if iso is None:
+            continue
+        result = session.execute(
+            update(Location)
+            .where(Location.country == name, Location.country_code.is_(None))
+            .values(country_code=iso)
+            .execution_options(synchronize_session=False)
+        )
+        changed += result.rowcount
+        logger.info("country backfill: %r -> %s (%s sites)", name, iso, result.rowcount)
+    return changed
 
 
 def load_trials(
